@@ -11,6 +11,7 @@ export default function ProfilePage() {
   const [form, setForm] = useState({
     name: user?.name || '',
     phone: user?.phone || '',
+    currentPassword: '',
     password: '',
   });
   const [saving, setSaving] = useState(false);
@@ -22,12 +23,19 @@ export default function ProfilePage() {
     e.preventDefault();
     setNotice('');
     setError('');
+    if (form.password.trim() && !form.currentPassword.trim()) {
+      setError('Vui lòng nhập mật khẩu hiện tại để đổi mật khẩu mới.');
+      return;
+    }
     setSaving(true);
     try {
       const payload = { name: form.name, phone: form.phone };
-      if (form.password.trim()) payload.password = form.password.trim();
+      if (form.password.trim()) {
+        payload.currentPassword = form.currentPassword;
+        payload.password = form.password.trim();
+      }
       await updateProfile(payload);
-      setForm((prev) => ({ ...prev, password: '' }));
+      setForm((prev) => ({ ...prev, currentPassword: '', password: '' }));
       setNotice('Đã cập nhật thông tin tài khoản thành công.');
     } catch (err) {
       setError(getErrorMessage(err, 'Không thể cập nhật hồ sơ'));
@@ -119,19 +127,46 @@ export default function ProfilePage() {
           />
         </div>
 
-        <div>
-          <label htmlFor="profile-password" className="block text-sm font-medium text-slate-700 mb-1">
-            Mật khẩu mới (để trống nếu giữ nguyên)
-          </label>
-          <input
-            id="profile-password"
-            type="password"
-            minLength={6}
-            value={form.password}
-            onChange={(e) => setForm((prev) => ({ ...prev, password: e.target.value }))}
-            placeholder="Nhập mật khẩu mới..."
-            className="w-full px-3.5 py-2.5 min-h-[44px] rounded-xl border border-slate-300 text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500"
-          />
+        <div className="pt-2 border-t border-slate-100 space-y-4">
+          <p className="text-xs font-semibold uppercase tracking-wider text-slate-500">
+            Đổi mật khẩu (tùy chọn)
+          </p>
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+            <div>
+              <label
+                htmlFor="profile-current-password"
+                className="block text-sm font-medium text-slate-700 mb-1"
+              >
+                Mật khẩu hiện tại
+              </label>
+              <input
+                id="profile-current-password"
+                type="password"
+                value={form.currentPassword}
+                onChange={(e) => setForm((prev) => ({ ...prev, currentPassword: e.target.value }))}
+                placeholder="Nhập khi muốn đổi mật khẩu"
+                className="w-full px-3.5 py-2.5 min-h-[44px] rounded-xl border border-slate-300 text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500"
+              />
+            </div>
+
+            <div>
+              <label
+                htmlFor="profile-password"
+                className="block text-sm font-medium text-slate-700 mb-1"
+              >
+                Mật khẩu mới
+              </label>
+              <input
+                id="profile-password"
+                type="password"
+                minLength={6}
+                value={form.password}
+                onChange={(e) => setForm((prev) => ({ ...prev, password: e.target.value }))}
+                placeholder="Tối thiểu 6 ký tự"
+                className="w-full px-3.5 py-2.5 min-h-[44px] rounded-xl border border-slate-300 text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500"
+              />
+            </div>
+          </div>
         </div>
 
         <div className="pt-2">

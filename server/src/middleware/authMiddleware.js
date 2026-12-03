@@ -1,26 +1,48 @@
 import mongoose from 'mongoose';
 import User from '../models/User.js';
+import { verifyAccessToken } from '../utils/jwt.js';
 import { AppError, asyncHandler } from './errorHandler.js';
 
-// shortcut: dùng header x-user-id tạm thời để xác thực theo yêu cầu chưa làm JWT, nâng cấp lên Authorization: Bearer <jwt> ở giai đoạn nâng cao
+// Xác thực JWT qua header Authorization: Bearer <token>
 export const attachUser = asyncHandler(async (req, _res, next) => {
-  const userId = req.header('x-user-id');
-  if (!userId) return next();
+  const authHeader = req.header('authorization');
+  if (!authHeader) return next();
 
-  if (!mongoose.isValidObjectId(userId)) {
-    return next(new AppError('Phiên đăng nhập không hợp lệ', 401));
+  const [scheme, token] = authHeader.split(' ');
+  if (scheme !== 'Bearer' || !token) {
+    req.authError = 'Định dạng token xác thực không hợp lệ (cần Bearer <token>)';
+    return next();
   }
 
-  const user = await User.findById(userId).select('-password');
-  if (user) {
-    req.user = user;
+  let payload;
+  try {
+    payload = verifyAccessToken(token);
+  } catch (err) {
+    req.authError =
+      err.name === 'TokenExpiredError'
+        ? 'Phiên đăng nhập đã hết hạn, vui lòng đăng nhập lại'
+        : 'Token xác thực không hợp lệ';
+    return next();
   }
+
+  if (!payload?.sub || !mongoose.isValidObjectId(payload.sub)) {
+    req.authError = 'Token xác thực không hợp lệ';
+    return next();
+  }
+
+  const user = await User.findById(payload.sub);
+  if (!user) {
+    req.authError = 'Tài khoản không còn tồn tại';
+    return next();
+  }
+
+  req.user = user;
   next();
 });
 
 export function requireAuth(req, _res, next) {
   if (!req.user) {
-    return next(new AppError('Vui lòng đăng nhập để thực hiện thao tác này', 401));
+    return next(new AppError(req.authError || 'Vui lòng đăng nhập để thực hiện thao tác này', 401));
   }
   next();
 }
@@ -28,7 +50,9 @@ export function requireAuth(req, _res, next) {
 export function requireRole(...roles) {
   return (req, _res, next) => {
     if (!req.user) {
-      return next(new AppError('Vui lòng đăng nhập để thực hiện thao tác này', 401));
+      return next(
+        new AppError(req.authError || 'Vui lòng đăng nhập để thực hiện thao tác này', 401)
+      );
     }
     if (!roles.includes(req.user.role)) {
       return next(new AppError('Bạn không có quyền thực hiện thao tác này', 403));

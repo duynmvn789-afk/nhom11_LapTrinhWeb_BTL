@@ -1,4 +1,5 @@
 import User from '../models/User.js';
+import { signAccessToken } from '../utils/jwt.js';
 import { AppError, asyncHandler } from '../middleware/errorHandler.js';
 
 export const register = asyncHandler(async (req, res) => {
@@ -22,8 +23,11 @@ export const register = asyncHandler(async (req, res) => {
     role: role === 'owner' ? 'owner' : 'customer',
   });
 
+  const token = signAccessToken(user);
+
   res.status(201).json({
     message: 'Đăng ký tài khoản thành công',
+    token,
     user: user.toPublicJSON(),
   });
 });
@@ -36,15 +40,17 @@ export const login = asyncHandler(async (req, res) => {
   }
 
   const normalizedEmail = String(email).trim().toLowerCase();
-  const user = await User.findOne({ email: normalizedEmail });
+  const user = await User.findOne({ email: normalizedEmail }).select('+password');
 
-  // shortcut: so sánh mật khẩu plain text tạm thời theo yêu cầu chưa dùng bcrypt, nâng cấp bcrypt.compare ở giai đoạn nâng cao
-  if (!user || user.password !== String(password)) {
+  if (!user || !(await user.comparePassword(password))) {
     throw new AppError('Email hoặc mật khẩu không chính xác', 401);
   }
 
+  const token = signAccessToken(user);
+
   res.status(200).json({
     message: 'Đăng nhập thành công',
+    token,
     user: user.toPublicJSON(),
   });
 });

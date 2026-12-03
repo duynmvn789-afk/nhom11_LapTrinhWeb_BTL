@@ -8,7 +8,7 @@
 
 - **Xem & tìm kiếm sân thể thao:** Lọc theo môn thể thao (Bóng đá, Cầu lông, Pickleball, Tennis, Bóng rổ), khu vực/quận, mức giá tối đa, từ khóa, sắp xếp và phân trang.
 - **Lịch trống theo khung giờ:** Chọn ngày chơi và xem trực quan từng khung giờ (`Còn trống`, `Trong giỏ`, `Đã đặt`, `Hết giờ`, `Đang bảo trì`).
-- **Đặt sân qua giỏ, chống trùng giờ & thanh toán trước qua VietQR:** Chọn nhiều khung giờ vào giỏ đặt sân (Redux Toolkit), hệ thống giữ chỗ 15 phút (trạng thái `pending_payment`, chống trùng bằng *partial unique index*) và chuyển sang trang thanh toán `/payment/:paymentCode` hiển thị mã **VietQR** (ngân hàng `BIDV`, STK `4860801329`, chủ TK `LE DUC DUY`) điền sẵn số tiền & nội dung chuyển khoản dạng `datsan_<ten_san>_<HH:00>_<D/M/YYYY>`. Khách bấm *"Tôi đã chuyển khoản"* để Chủ sân duyệt thu tiền (hoặc *"Xác nhận ngay (Demo)"* khi trình bày trên lớp).
+- **Đặt sân qua giỏ, chống trùng giờ & thanh toán trước qua VietQR:** Chọn nhiều khung giờ vào giỏ đặt sân (Redux Toolkit), hệ thống giữ chỗ 15 phút (trạng thái `pending_payment`, chống trùng bằng *partial unique index*) và chuyển sang trang thanh toán `/payment/:paymentCode` hiển thị mã **VietQR** (ngân hàng `BIDV`, STK `4860801329`, chủ TK `LE DUC DUY`) điền sẵn số tiền & nội dung chuyển khoản dạng `datsan_<ten_san>_<HH:00>_<D/M/YYYY>`. Khách bấm *"Tôi đã chuyển khoản"* để Chủ sân duyệt thu tiền (hoặc *"Xác nhận ngay (Demo)"*).
 - **Quản lý lịch đặt & hủy sân:** Khách hàng xem lịch sử theo trạng thái, đổi khung giờ/sửa ghi chú hoặc hủy sân trước giờ chơi để giải phóng khung giờ ngay lập tức.
 - **Quản lý sân (Chủ sân):** Thêm, sửa, bật/tắt trạng thái hoạt động ↔ bảo trì, xóa sân (tự động chặn xóa khi còn đơn đặt sắp tới).
 - **Đánh giá sân & Thống kê doanh thu:** Người chơi thêm/sửa/xóa đánh giá (tự cập nhật điểm trung bình của sân); Chủ sân xem KPI doanh thu, tỉ lệ hủy, biểu đồ doanh thu theo ngày/theo sân và xác nhận hoàn thành/hủy đơn.
@@ -21,7 +21,7 @@
 |---|---|
 | **Frontend (`client/`)** | React 19, Vite 6, React Router 7 (**10 màn hình** responsive), Tailwind CSS v4, Lucide Icons, Recharts |
 | **Quản lý State** | `AuthContext` (đăng nhập, đăng ký, hồ sơ, phân quyền `ProtectedRoute`) + **Redux Toolkit** (`bookingCartSlice`, `courtFilterSlice`) |
-| **Backend (`server/`)** | Node.js, Express 4 REST API, middleware xử lý lỗi tập trung (`AppError`, `notFound`, `errorHandler`) |
+| **Backend (`server/`)** | Node.js, Express 4 REST API, **JWT (`jsonwebtoken`)**, **mã hóa mật khẩu (`bcryptjs`)**, **phân quyền RBAC**, middleware xử lý lỗi tập trung (`AppError`, `notFound`, `errorHandler`) |
 | **Cơ sở dữ liệu** | MongoDB Community Server + Mongoose (**4 collections** có quan hệ `ref`: `User`, `Court`, `Booking`, `Review`) |
 | **Giao diện UI/UX** | Thiết kế responsive đa thiết bị, bảng màu Emerald & Orange, font `Plus Jakarta Sans` + `Inter`, icon `Lucide` đồng nhất |
 
@@ -31,7 +31,7 @@
 3. **`Booking`**: đơn đặt theo khung giờ, `courtId → Court`, `userId → User`, `ownerId → User`, mảng `hours` kèm *partial unique index* `{ courtId, date, hours }` khi `isActive: true` để chặn đặt trùng giờ, kèm snapshot `courtName`, `customerName` bảo toàn doanh thu lịch sử.
 4. **`Review`**: đánh giá 1–5 sao, `courtId → Court`, `userId → User`, unique index `{ courtId, userId }` (mỗi người 1 đánh giá/sân, có thể sửa/xóa).
 
-### 10 Màn hình Frontend (vượt yêu cầu tối thiểu 6)
+### 10 Màn hình Frontend
 1. `/` — Trang chủ (`HomePage`): tìm kiếm nhanh, chọn môn, sân nổi bật.
 2. `/courts` — Danh sách & Bộ lọc sân (`CourtsPage`): lọc đa tiêu chí + phân trang.
 3. `/courts/:id` — Chi tiết sân (`CourtDetailPage`): thông tin sân, lưới khung giờ trống, đánh giá.
@@ -61,8 +61,10 @@ npm run install:all
 copy server\.env.example server\.env
 # Nội dung mẫu:
 # PORT=5000
-# MONGODB_URI=mongodb://127.0.0.1:27017/sannhanh
+# MONGODB_URI=mongodb+srv://admin:123@mir0203.thlkhig.mongodb.net/sannhanh?retryWrites=true&w=majority
 # CLIENT_ORIGIN=http://localhost:5173
+# JWT_SECRET=change_me_to_a_strong_secret
+# JWT_EXPIRES_IN=7d
 # PAYMENT_BANK_ID=BIDV
 # PAYMENT_ACCOUNT_NO=4860801329
 # PAYMENT_ACCOUNT_NAME=LE DUC DUY
@@ -154,9 +156,9 @@ Khi nhóm đẩy mã nguồn lên GitHub để chấm điểm lịch sử commit
 
 ---
 
-## 6. Lộ trình nâng cao (giai đoạn tiếp theo khi cần cộng điểm)
+## 6. Tính năng nâng cao
 
-Các điểm nối trong mã nguồn đã được đánh dấu rõ bằng comment `shortcut:` để nâng cấp nhanh mà không đổi cấu trúc:
-1. **Bảo mật mật khẩu (`bcrypt`):** Thay so sánh trực tiếp trong `server/src/controllers/authController.js` và `User.js` bằng `bcryptjs.hash` / `bcryptjs.compare`.
-2. **Xác thực `JWT`:** Trả JWT token từ `/api/auth/login` & `/api/auth/register`, đổi `server/src/middleware/authMiddleware.js` từ đọc header `x-user-id` sang xác minh `Authorization: Bearer <token>`, cập nhật interceptor tại `client/src/services/api.js`.
-3. **Deploy lên Internet:** MongoDB Atlas (CSDL) + Render/Railway (Express API) + Vercel/Netlify (React Vite).
+- [x] **Mã hóa mật khẩu bằng `bcryptjs`:** Mật khẩu tự động băm (salt rounds = 10) qua Mongoose `pre('save')` trong `server/src/models/User.js`, ẩn mặc định (`select: false`) và kiểm tra mật khẩu hiện tại khi đổi mật khẩu.
+- [x] **Xác thực bằng `JWT` (`jsonwebtoken`):** `/api/auth/register` & `/api/auth/login` cấp JWT token ký bằng `JWT_SECRET`; frontend tự động gửi `Authorization: Bearer <token>` và xác minh phiên khi tải lại trang; `authMiddleware.js` từ chối token hết hạn/giả mạo/tài khoản đã xóa (`401`).
+- [x] **Phân quyền RBAC (Khách / Chủ sân):** Kiểm tra vai trò và quyền sở hữu ở cả Express (`requireAuth`, `requireRole('owner')`) lẫn React (`ProtectedRoute` hiển thị màn hình lỗi `403` rõ ràng khi sai vai trò).
+- [ ] **Deploy lên Internet (giai đoạn sau):** MongoDB Atlas (CSDL) + Render/Railway (Express API) + Vercel/Netlify (React Vite).

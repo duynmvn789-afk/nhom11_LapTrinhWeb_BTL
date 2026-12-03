@@ -1,45 +1,58 @@
 import { createContext, useContext, useEffect, useState } from 'react';
-import api, { AUTH_STORAGE_KEY } from '../services/api';
+import api, { AUTH_STORAGE_KEY, TOKEN_STORAGE_KEY } from '../services/api';
 import { store } from '../store';
 import { clearCart } from '../store/bookingCartSlice';
 
 const AuthContext = createContext(null);
 
-export function AuthProvider({ children }) {
-  const [user, setUser] = useState(() => {
-    try {
-      const saved = localStorage.getItem(AUTH_STORAGE_KEY);
-      return saved ? JSON.parse(saved) : null;
-    } catch {
-      return null;
-    }
-  });
-  const [checking, setChecking] = useState(Boolean(user));
+function loadStoredSession() {
+  try {
+    const token = localStorage.getItem(TOKEN_STORAGE_KEY);
+    const saved = localStorage.getItem(AUTH_STORAGE_KEY);
+    if (!token || !saved) return { user: null, token: null };
+    return { user: JSON.parse(saved), token };
+  } catch {
+    return { user: null, token: null };
+  }
+}
 
-  const persistUser = (nextUser) => {
+export function AuthProvider({ children }) {
+  const initial = loadStoredSession();
+  const [user, setUser] = useState(initial.user);
+  const [token, setToken] = useState(initial.token);
+  const [checking, setChecking] = useState(Boolean(initial.token));
+
+  const persistSession = (nextUser, nextToken) => {
     setUser(nextUser);
-    if (nextUser) {
+    setToken(nextToken ?? null);
+
+    if (nextUser && nextToken) {
       localStorage.setItem(AUTH_STORAGE_KEY, JSON.stringify(nextUser));
+      localStorage.setItem(TOKEN_STORAGE_KEY, nextToken);
     } else {
       localStorage.removeItem(AUTH_STORAGE_KEY);
+      localStorage.removeItem(TOKEN_STORAGE_KEY);
     }
   };
 
   useEffect(() => {
-    if (!user?._id) {
+    if (!token) {
+      localStorage.removeItem(AUTH_STORAGE_KEY);
+      setUser(null);
       setChecking(false);
       return;
     }
+
     let active = true;
     api
       .get('/users/me')
       .then((res) => {
         if (active && res.data?.user) {
-          persistUser(res.data.user);
+          persistSession(res.data.user, token);
         }
       })
       .catch(() => {
-        if (active) persistUser(null);
+        if (active) persistSession(null, null);
       })
       .finally(() => {
         if (active) setChecking(false);
@@ -52,40 +65,41 @@ export function AuthProvider({ children }) {
   const login = async (email, password) => {
     const res = await api.post('/auth/login', { email, password });
     store.dispatch(clearCart());
-    persistUser(res.data.user);
+    persistSession(res.data.user, res.data.token);
     return res.data.user;
   };
 
   const register = async (payload) => {
     const res = await api.post('/auth/register', payload);
     store.dispatch(clearCart());
-    persistUser(res.data.user);
+    persistSession(res.data.user, res.data.token);
     return res.data.user;
   };
 
   const updateProfile = async (payload) => {
     const res = await api.put('/users/me', payload);
-    persistUser(res.data.user);
+    persistSession(res.data.user, token);
     return res.data.user;
   };
 
   const deleteAccount = async () => {
     await api.delete('/users/me');
     store.dispatch(clearCart());
-    persistUser(null);
+    persistSession(null, null);
   };
 
   const logout = () => {
     store.dispatch(clearCart());
-    persistUser(null);
+    persistSession(null, null);
   };
 
   return (
     <AuthContext.Provider
       value={{
         user,
+        token,
         checking,
-        isAuthenticated: Boolean(user),
+        isAuthenticated: Boolean(user && token),
         isOwner: user?.role === 'owner',
         login,
         register,

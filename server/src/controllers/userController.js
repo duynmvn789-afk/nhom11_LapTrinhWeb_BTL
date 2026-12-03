@@ -10,8 +10,8 @@ export const getMe = asyncHandler(async (req, res) => {
 });
 
 export const updateMe = asyncHandler(async (req, res) => {
-  const { name, phone, password } = req.body;
-  const user = await User.findById(req.user._id);
+  const { name, phone, currentPassword, password } = req.body;
+  const user = await User.findById(req.user._id).select('+password');
   if (!user) {
     throw new AppError('Không tìm thấy tài khoản', 404);
   }
@@ -19,6 +19,9 @@ export const updateMe = asyncHandler(async (req, res) => {
   if (name !== undefined) user.name = name;
   if (phone !== undefined) user.phone = phone;
   if (password !== undefined && String(password).trim() !== '') {
+    if (!currentPassword || !(await user.comparePassword(currentPassword))) {
+      throw new AppError('Mật khẩu hiện tại không chính xác', 401);
+    }
     user.password = password;
   }
 

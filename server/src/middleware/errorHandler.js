@@ -27,6 +27,12 @@ export function errorHandler(err, req, res, _next) {
     const details = Object.values(err.errors).map((e) => e.message);
     message = details[0] || 'Dữ liệu đầu vào không hợp lệ';
     errors = details;
+  } else if (err.name === 'TokenExpiredError') {
+    statusCode = 401;
+    message = 'Phiên đăng nhập đã hết hạn, vui lòng đăng nhập lại';
+  } else if (err.name === 'JsonWebTokenError') {
+    statusCode = 401;
+    message = 'Token xác thực không hợp lệ';
   } else if (err.code === 11000) {
     statusCode = 409;
     const keyPattern = err.keyPattern || {};

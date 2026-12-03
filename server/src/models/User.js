@@ -1,4 +1,5 @@
 import mongoose from 'mongoose';
+import bcrypt from 'bcryptjs';
 
 const userSchema = new mongoose.Schema(
   {
@@ -18,10 +19,10 @@ const userSchema = new mongoose.Schema(
       match: [/^\S+@\S+\.\S+$/, 'Email không đúng định dạng'],
     },
     password: {
-      // shortcut: lưu mật khẩu dạng plain text theo yêu cầu tạm chưa dùng bcrypt, nâng cấp bcryptjs ở giai đoạn nâng cao
       type: String,
       required: [true, 'Vui lòng nhập mật khẩu'],
       minlength: [6, 'Mật khẩu phải có ít nhất 6 ký tự'],
+      select: false,
     },
     phone: {
       type: String,
@@ -40,6 +41,15 @@ const userSchema = new mongoose.Schema(
   },
   { timestamps: true }
 );
+
+userSchema.pre('save', async function hashPasswordBeforeSave() {
+  if (!this.isModified('password')) return;
+  this.password = await bcrypt.hash(this.password, 10);
+});
+
+userSchema.methods.comparePassword = function comparePassword(candidatePassword) {
+  return bcrypt.compare(String(candidatePassword || ''), this.password);
+};
 
 userSchema.methods.toPublicJSON = function toPublicJSON() {
   return {

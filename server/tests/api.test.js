@@ -15,12 +15,15 @@ const TEST_URI = process.env.TEST_MONGODB_URI || 'mongodb://127.0.0.1:27017/sann
 let server;
 let baseUrl;
 let owner;
+let ownerToken;
 let customer;
+let customerToken;
 let customer2;
+let customer2Token;
 
-async function api(path, { method = 'GET', userId, body } = {}) {
-  const headers = { 'Content-Type': 'application/json' };
-  if (userId) headers['x-user-id'] = String(userId);
+async function api(path, { method = 'GET', token, headers: extraHeaders = {}, body } = {}) {
+  const headers = { 'Content-Type': 'application/json', ...extraHeaders };
+  if (token) headers.Authorization = `Bearer ${token}`;
   const res = await fetch(`${baseUrl}${path}`, {
     method,
     headers,
@@ -61,13 +64,13 @@ after(async () => {
   }
 });
 
-describe('SânNhanh REST API — 4 thành viên & Review Focus', () => {
+describe('SânNhanh REST API — 4 thành viên, VietQR & Bảo mật (JWT + bcrypt + RBAC)', () => {
   let court1;
   let court2;
   let booking1;
   let review1;
 
-  test('TV1: Đăng ký, đăng nhập, xem & cập nhật hồ sơ (CRUD user)', async () => {
+  test('TV1 + Nâng cao: bcrypt hash, cấp JWT, chặn token giả/x-user-id, đổi mật khẩu cần mật khẩu cũ', async () => {
     const regOwner = await api('/api/auth/register', {
       method: 'POST',
       body: {
@@ -80,7 +83,26 @@ describe('SânNhanh REST API — 4 thành viên & Review Focus', () => {
     });
     assert.equal(regOwner.status, 201);
     assert.equal(regOwner.data.user.password, undefined);
+    assert.ok(typeof regOwner.data.token === 'string' && regOwner.data.token.split('.').length === 3);
     owner = regOwner.data.user;
+    ownerToken = regOwner.data.token;
+
+    // Xác minh mật khẩu trong MongoDB đã băm bằng bcrypt (không phải plain text)
+    const rawOwner = await User.findById(owner._id).select('+password');
+    assert.notEqual(rawOwner.password, 'password123');
+    assert.match(rawOwner.password, /^\$2[aby]\$/);
+
+    // Chặn header x-user-id cũ (không còn đường vòng xác thực)
+    const legacyBypass = await api('/api/users/me', {
+      headers: { 'x-user-id': owner._id },
+    });
+    assert.equal(legacyBypass.status, 401);
+
+    // Chặn JWT sai chữ ký / giả mạo
+    const tampered = await api('/api/users/me', {
+      token: `${ownerToken}tampered`,
+    });
+    assert.equal(tampered.status, 401);
 
     const dup = await api('/api/auth/register', {
       method: 'POST',
@@ -105,6 +127,7 @@ describe('SânNhanh REST API — 4 thành viên & Review Focus', () => {
     });
     assert.equal(regCust.status, 201);
     customer = regCust.data.user;
+    customerToken = regCust.data.token;
 
     const regCust2 = await api('/api/auth/register', {
       method: 'POST',
@@ -117,6 +140,7 @@ describe('SânNhanh REST API — 4 thành viên & Review Focus', () => {
       },
     });
     customer2 = regCust2.data.user;
+    customer2Token = regCust2.data.token;
 
     const badLogin = await api('/api/auth/login', {
       method: 'POST',
@@ -130,20 +154,41 @@ describe('SânNhanh REST API — 4 thành viên & Review Focus', () => {
     });
     assert.equal(okLogin.status, 200);
     assert.equal(okLogin.data.user._id, customer._id);
+    assert.ok(okLogin.data.token);
 
+    // Đổi mật khẩu sai currentPassword -> 401
+    const badPwdChange = await api('/api/users/me', {
+      method: 'PUT',
+      token: customerToken,
+      body: { currentPassword: 'wrongpassword', password: 'newpassword123' },
+    });
+    assert.equal(badPwdChange.status, 401);
+
+    // Đổi tên + mật khẩu đúng currentPassword -> 200 và đăng nhập được bằng mật khẩu mới
     const upd = await api('/api/users/me', {
       method: 'PUT',
-      userId: customer._id,
-      body: { name: 'Khách Một Đã Sửa' },
+      token: customerToken,
+      body: {
+        name: 'Khách Một Đã Sửa',
+        currentPassword: 'password123',
+        password: 'newpassword123',
+      },
     });
     assert.equal(upd.status, 200);
     assert.equal(upd.data.user.name, 'Khách Một Đã Sửa');
+
+    const loginNewPwd = await api('/api/auth/login', {
+      method: 'POST',
+      body: { email: 'cust1@test.vn', password: 'newpassword123' },
+    });
+    assert.equal(loginNewPwd.status, 200);
+    customerToken = loginNewPwd.data.token;
   });
 
-  test('TV2: Chủ sân CRUD sân, phân quyền chặn khách tạo sân', async () => {
+  test('TV2: Chủ sân CRUD sân, phân quyền RBAC chặn khách tạo sân & xem đơn chủ sân', async () => {
     const forbidden = await api('/api/courts', {
       method: 'POST',
-      userId: customer._id,
+      token: customerToken,
       body: {
         name: 'Sân Trái Phép',
         sportType: 'football',
@@ -154,9 +199,14 @@ describe('SânNhanh REST API — 4 thành viên & Review Focus', () => {
     });
     assert.equal(forbidden.status, 403);
 
+    const forbiddenOwnerBookings = await api('/api/bookings/owner', {
+      token: customerToken,
+    });
+    assert.equal(forbiddenOwnerBookings.status, 403);
+
     const c1 = await api('/api/courts', {
       method: 'POST',
-      userId: owner._id,
+      token: ownerToken,
       body: {
         name: 'Sân Bóng Cầu Giấy A',
         sportType: 'football',
@@ -172,7 +222,7 @@ describe('SânNhanh REST API — 4 thành viên & Review Focus', () => {
 
     const c2 = await api('/api/courts', {
       method: 'POST',
-      userId: owner._id,
+      token: ownerToken,
       body: {
         name: 'Sân Pickleball Thanh Xuân B',
         sportType: 'pickleball',
@@ -188,7 +238,7 @@ describe('SânNhanh REST API — 4 thành viên & Review Focus', () => {
 
     const upd = await api(`/api/courts/${court1._id}`, {
       method: 'PUT',
-      userId: owner._id,
+      token: ownerToken,
       body: { pricePerHour: 320000 },
     });
     assert.equal(upd.status, 200);
@@ -196,47 +246,43 @@ describe('SânNhanh REST API — 4 thành viên & Review Focus', () => {
 
     const patchStatus = await api(`/api/courts/${court2._id}/status`, {
       method: 'PATCH',
-      userId: owner._id,
+      token: ownerToken,
       body: { status: 'maintenance' },
     });
     assert.equal(patchStatus.status, 200);
     assert.equal(patchStatus.data.court.status, 'maintenance');
 
-    // Khôi phục lại active cho các test sau
     await api(`/api/courts/${court2._id}/status`, {
       method: 'PATCH',
-      userId: owner._id,
+      token: ownerToken,
       body: { status: 'active' },
     });
   });
 
-  test('TV3: Xem lịch trống, đặt sân, chặn đặt trùng giờ, rollback batch & chặn chủ sân tự đặt', async () => {
+  test('TV3: Lịch trống, đặt sân VietQR, chặn trùng giờ, rollback batch & duyệt thanh toán', async () => {
     const tomorrow = addDaysStr(1);
 
-    // Chủ sân không được tự đặt sân của chính mình
     const selfBook = await api('/api/bookings', {
       method: 'POST',
-      userId: owner._id,
+      token: ownerToken,
       body: {
         items: [{ courtId: court1._id, date: tomorrow, startHour: 18, endHour: 19 }],
       },
     });
     assert.equal(selfBook.status, 403);
 
-    // Không cho đặt giờ quá khứ
     const pastBook = await api('/api/bookings', {
       method: 'POST',
-      userId: customer._id,
+      token: customerToken,
       body: {
         items: [{ courtId: court1._id, date: addDaysStr(-1), startHour: 18, endHour: 19 }],
       },
     });
     assert.equal(pastBook.status, 400);
 
-    // Đặt khung 18-20 thành công -> trạng thái pending_payment kèm thông tin VietQR BIDV
     const okBook = await api('/api/bookings', {
       method: 'POST',
-      userId: customer._id,
+      token: customerToken,
       body: {
         items: [{ courtId: court1._id, date: tomorrow, startHour: 18, endHour: 20, note: 'Đá tối' }],
       },
@@ -250,7 +296,7 @@ describe('SânNhanh REST API — 4 thành viên & Review Focus', () => {
     assert.equal(okBook.data.payment.bank.accountName, 'LE DUC DUY');
     assert.equal(
       okBook.data.payment.paymentContent,
-      `datsan_san_bong_cau_giay_a_18:00_${formatDateCompact(tomorrow)}`
+      `san_bong_cau_giay_a_18:00_${formatDateCompact(tomorrow)}`
     );
     assert.ok(
       okBook.data.payment.qrUrl.startsWith(
@@ -259,20 +305,15 @@ describe('SânNhanh REST API — 4 thành viên & Review Focus', () => {
     );
     assert.ok(okBook.data.payment.qrUrl.includes('amount=640000'));
 
-    // Kiểm tra lịch trống phản ánh giờ 18 và 19 đã được giữ chỗ (booked)
     const avail = await api(`/api/bookings/availability?courtId=${court1._id}&date=${tomorrow}`);
     assert.equal(avail.status, 200);
-    const slot18 = avail.data.slots.find((s) => s.startHour === 18);
-    const slot19 = avail.data.slots.find((s) => s.startHour === 19);
-    const slot20 = avail.data.slots.find((s) => s.startHour === 20);
-    assert.equal(slot18.status, 'booked');
-    assert.equal(slot19.status, 'booked');
-    assert.equal(slot20.status, 'available');
+    assert.equal(avail.data.slots.find((s) => s.startHour === 18).status, 'booked');
+    assert.equal(avail.data.slots.find((s) => s.startHour === 19).status, 'booked');
+    assert.equal(avail.data.slots.find((s) => s.startHour === 20).status, 'available');
 
-    // Đặt trùng 19-21 (dính giờ 19) kèm 1 khung hợp lệ -> trả 409 và không tạo dở dang
     const conflictBatch = await api('/api/bookings', {
       method: 'POST',
-      userId: customer2._id,
+      token: customer2Token,
       body: {
         items: [
           { courtId: court2._id, date: tomorrow, startHour: 10, endHour: 11 },
@@ -282,34 +323,31 @@ describe('SânNhanh REST API — 4 thành viên & Review Focus', () => {
     });
     assert.equal(conflictBatch.status, 409);
 
-    // Xác minh khung 10-11 của court2 vẫn trống (không bị lưu dở dang)
     const avail2 = await api(`/api/bookings/availability?courtId=${court2._id}&date=${tomorrow}`);
     assert.equal(avail2.data.slots.find((s) => s.startHour === 10).status, 'available');
 
-    // Đổi giờ booking1 từ 18-20 sang 20-21 -> cập nhật lại giá & nội dung chuyển khoản
     const reschedule = await api(`/api/bookings/${booking1._id}`, {
       method: 'PUT',
-      userId: customer._id,
+      token: customerToken,
       body: { startHour: 20, endHour: 21, note: 'Đổi sang 20h' },
     });
     assert.equal(reschedule.status, 200);
     assert.equal(reschedule.data.booking.totalPrice, 320000);
     assert.equal(
       reschedule.data.booking.paymentContent,
-      `datsan_san_bong_cau_giay_a_20:00_${formatDateCompact(tomorrow)}`
+      `san_bong_cau_giay_a_20:00_${formatDateCompact(tomorrow)}`
     );
 
-    // Hủy đơn chờ thanh toán -> giải phóng khung 20-21 để người khác đặt lại được
     const cancel = await api(`/api/bookings/${booking1._id}/cancel`, {
       method: 'PATCH',
-      userId: customer._id,
+      token: customerToken,
     });
     assert.equal(cancel.status, 200);
     assert.equal(cancel.data.booking.status, 'cancelled');
 
     const rebook = await api('/api/bookings', {
       method: 'POST',
-      userId: customer2._id,
+      token: customer2Token,
       body: {
         items: [{ courtId: court1._id, date: tomorrow, startHour: 20, endHour: 21 }],
       },
@@ -318,31 +356,35 @@ describe('SânNhanh REST API — 4 thành viên & Review Focus', () => {
     const rebookCode = rebook.data.payment.paymentCode;
     const rebookId = rebook.data.bookings[0]._id;
 
-    // Trước khi thanh toán: doanh thu chủ sân phải bằng 0 (chỉ tăng pendingPaymentCount)
-    const statsBeforePay = await api('/api/stats/owner?days=30', { userId: owner._id });
+    // Khách không được gọi API duyệt thu tiền của chủ sân (RBAC 403)
+    const custApproveForbidden = await api(`/api/bookings/${rebookId}/confirm-payment`, {
+      method: 'PATCH',
+      token: customer2Token,
+    });
+    assert.equal(custApproveForbidden.status, 403);
+
+    const statsBeforePay = await api('/api/stats/owner?days=30', { token: ownerToken });
     assert.equal(statsBeforePay.data.summary.totalRevenue, 0);
     assert.equal(statsBeforePay.data.summary.pendingPaymentCount, 1);
 
-    // Khách báo đã chuyển khoản -> awaiting_verification -> Chủ sân bấm duyệt thu tiền -> confirmed
     const markPaid = await api(`/api/bookings/payment/${rebookCode}/mark-paid`, {
       method: 'PATCH',
-      userId: customer2._id,
+      token: customer2Token,
     });
     assert.equal(markPaid.status, 200);
     assert.equal(markPaid.data.payment.status, 'awaiting_verification');
 
     const ownerApprove = await api(`/api/bookings/${rebookId}/confirm-payment`, {
       method: 'PATCH',
-      userId: owner._id,
+      token: ownerToken,
     });
     assert.equal(ownerApprove.status, 200);
     assert.equal(ownerApprove.data.booking.status, 'confirmed');
     assert.ok(ownerApprove.data.booking.paidAt);
 
-    // Thử luồng xác nhận nhanh (Demo) và hủy phiên thanh toán
     const demoBook = await api('/api/bookings', {
       method: 'POST',
-      userId: customer._id,
+      token: customerToken,
       body: {
         items: [{ courtId: court2._id, date: tomorrow, startHour: 11, endHour: 12 }],
       },
@@ -350,7 +392,7 @@ describe('SânNhanh REST API — 4 thành viên & Review Focus', () => {
     assert.equal(demoBook.status, 201);
     const cancelSession = await api(
       `/api/bookings/payment/${demoBook.data.payment.paymentCode}/cancel`,
-      { method: 'PATCH', userId: customer._id }
+      { method: 'PATCH', token: customerToken }
     );
     assert.equal(cancelSession.status, 200);
     assert.equal(cancelSession.data.payment.status, 'cancelled');
@@ -362,18 +404,16 @@ describe('SânNhanh REST API — 4 thành viên & Review Focus', () => {
     assert.equal(filtered.data.data.length, 1);
     assert.equal(filtered.data.data[0]._id, court2._id);
 
-    // Chủ sân không thể tự đánh giá sân mình
     const ownerRev = await api('/api/reviews', {
       method: 'POST',
-      userId: owner._id,
+      token: ownerToken,
       body: { courtId: court1._id, rating: 5, comment: 'Tự khen' },
     });
     assert.equal(ownerRev.status, 403);
 
-    // Khách tạo, sửa, xóa đánh giá -> cập nhật averageRating trên Court
     const createRev = await api('/api/reviews', {
       method: 'POST',
-      userId: customer._id,
+      token: customerToken,
       body: { courtId: court1._id, rating: 5, comment: 'Sân rất đẹp và sạch' },
     });
     assert.equal(createRev.status, 201);
@@ -385,7 +425,7 @@ describe('SânNhanh REST API — 4 thành viên & Review Focus', () => {
 
     const updRev = await api(`/api/reviews/${review1._id}`, {
       method: 'PUT',
-      userId: customer._id,
+      token: customerToken,
       body: { rating: 3, comment: 'Cập nhật lại đánh giá' },
     });
     assert.equal(updRev.status, 200);
@@ -393,21 +433,19 @@ describe('SânNhanh REST API — 4 thành viên & Review Focus', () => {
     const afterUpd = await api(`/api/courts/${court1._id}`);
     assert.equal(afterUpd.data.court.averageRating, 3);
 
-    // Thống kê doanh thu chủ sân phải bao gồm đơn confirmed tương lai của customer2 (320.000) và loại các đơn cancelled
-    const stats = await api('/api/stats/owner?days=30', { userId: owner._id });
+    const stats = await api('/api/stats/owner?days=30', { token: ownerToken });
     assert.equal(stats.status, 200);
     assert.equal(stats.data.summary.totalRevenue, 320000);
     assert.equal(stats.data.summary.confirmedCount, 1);
     assert.equal(stats.data.summary.cancelledCount, 2);
     assert.equal(stats.data.summary.cancellationRate, 66.7);
 
-    // Khách không xem được thống kê chủ sân
-    const custStats = await api('/api/stats/owner', { userId: customer._id });
+    const custStats = await api('/api/stats/owner', { token: customerToken });
     assert.equal(custStats.status, 403);
 
     const delRev = await api(`/api/reviews/${review1._id}`, {
       method: 'DELETE',
-      userId: customer._id,
+      token: customerToken,
     });
     assert.equal(delRev.status, 200);
 
@@ -416,55 +454,53 @@ describe('SânNhanh REST API — 4 thành viên & Review Focus', () => {
   });
 
   test('Review Focus: Quy tắc xóa sân, xóa tài khoản & bảo toàn doanh thu lịch sử', async () => {
-    // Không cho xóa court1 vì đang có đơn confirmed tương lai của customer2
     const blockedDelCourt = await api(`/api/courts/${court1._id}`, {
       method: 'DELETE',
-      userId: owner._id,
+      token: ownerToken,
     });
     assert.equal(blockedDelCourt.status, 409);
 
-    // Không cho owner xóa tài khoản khi vẫn còn sân
     const blockedDelOwner = await api('/api/users/me', {
       method: 'DELETE',
-      userId: owner._id,
+      token: ownerToken,
     });
     assert.equal(blockedDelOwner.status, 409);
 
-    // Owner hoàn thành đơn của customer2 trên court1 -> cho phép xóa court1 nhưng doanh thu vẫn còn
-    const ownerBookings = await api('/api/bookings/owner', { userId: owner._id });
+    const ownerBookings = await api('/api/bookings/owner', { token: ownerToken });
     const confirmedBooking = ownerBookings.data.data.find((b) => b.status === 'confirmed');
     const completeRes = await api(`/api/bookings/${confirmedBooking._id}/complete`, {
       method: 'PATCH',
-      userId: owner._id,
+      token: ownerToken,
     });
     assert.equal(completeRes.status, 200);
 
     const delCourt1 = await api(`/api/courts/${court1._id}`, {
       method: 'DELETE',
-      userId: owner._id,
+      token: ownerToken,
     });
     assert.equal(delCourt1.status, 200);
 
-    // Doanh thu 320.000 từ đơn completed trên court1 đã xóa vẫn được giữ nguyên
-    const statsAfterDel = await api('/api/stats/owner?days=30', { userId: owner._id });
+    const statsAfterDel = await api('/api/stats/owner?days=30', { token: ownerToken });
     assert.equal(statsAfterDel.data.summary.totalRevenue, 320000);
 
-    // Khách xóa tài khoản thành công & tự hủy đơn tương lai + tính lại rating
     await api('/api/reviews', {
       method: 'POST',
-      userId: customer._id,
+      token: customerToken,
       body: { courtId: court2._id, rating: 4, comment: 'Đánh giá trước khi xóa acc' },
     });
     const delCustomer = await api('/api/users/me', {
       method: 'DELETE',
-      userId: customer._id,
+      token: customerToken,
     });
     assert.equal(delCustomer.status, 200);
+
+    // Token của tài khoản đã xóa phải bị từ chối (401)
+    const deletedTokenCheck = await api('/api/users/me', { token: customerToken });
+    assert.equal(deletedTokenCheck.status, 401);
 
     const c2After = await api(`/api/courts/${court2._id}`);
     assert.equal(c2After.data.court.reviewCount, 0);
 
-    // Chủ sân thứ 2 đặt sân của owner rồi xóa tài khoản -> đơn tương lai phải tự động hủy và giải phóng giờ
     const regOwner2 = await api('/api/auth/register', {
       method: 'POST',
       body: {
@@ -476,12 +512,12 @@ describe('SânNhanh REST API — 4 thành viên & Review Focus', () => {
       },
     });
     assert.equal(regOwner2.status, 201);
-    const owner2 = regOwner2.data.user;
+    const owner2Token = regOwner2.data.token;
     const nextDay = addDaysStr(2);
 
     const owner2Book = await api('/api/bookings', {
       method: 'POST',
-      userId: owner2._id,
+      token: owner2Token,
       body: {
         items: [{ courtId: court2._id, date: nextDay, startHour: 15, endHour: 16 }],
       },
@@ -490,7 +526,7 @@ describe('SânNhanh REST API — 4 thành viên & Review Focus', () => {
 
     const delOwner2 = await api('/api/users/me', {
       method: 'DELETE',
-      userId: owner2._id,
+      token: owner2Token,
     });
     assert.equal(delOwner2.status, 200);
 
